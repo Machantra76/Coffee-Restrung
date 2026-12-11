@@ -116,6 +116,10 @@
                 <i class="fa-solid fa-utensils me-1 text-warning"></i> ម៉ឺនុយ (<span id="tableTitleDisplay" class="text-info">តុទី ១</span>)
             </span>
             <div class="d-flex align-items-center gap-2">
+                <!-- 🟢 ប៊ូតុង Refresh ម៉ឺនុយ / Category ថ្មី -->
+                <button class="btn btn-outline-warning btn-sm fw-bold rounded-pill px-2" onclick="loadProducts()" title="ផ្ទុកម៉ឺនុយឡើងវិញ">
+                    <i class="fa-solid fa-rotate"></i>
+                </button>
                 <!-- 🟢 ប៊ូតុងឆែកមើល Order ដែលបានបញ្ជូនរួច (My Orders) -->
                 <button class="btn btn-outline-info btn-sm fw-bold text-white border-info rounded-pill px-3" onclick="openMyOrdersModal()">
                     <i class="fa-solid fa-clock-rotate-left me-1"></i> អំពី Order ខ្ញុំ
@@ -310,7 +314,12 @@
                 if (result.success) {
                     products = result.data;
                     generateCategoryButtons(products);
-                    displayProducts(products);
+                    if (currentCategory === 'All') {
+                        displayProducts(products);
+                    } else {
+                        const filtered = products.filter(p => (p.category || '').trim() === currentCategory);
+                        displayProducts(filtered);
+                    }
                 }
             } catch (err) {
                 console.error('Error loading products:', err);
@@ -321,6 +330,10 @@
             const container = document.getElementById('categoryButtons');
             const categories = new Set();
             list.forEach(p => { if (p.category) categories.add(p.category.trim()); });
+
+            if (currentCategory !== 'All' && !categories.has(currentCategory)) {
+                currentCategory = 'All';
+            }
 
             container.innerHTML = `<button class="btn ${currentCategory === 'All' ? 'btn-dark' : 'btn-outline-dark'} category-btn shadow-sm" onclick="filterCategory('All', this)">ទាំងអស់</button>`;
             categories.forEach(cat => {
@@ -336,7 +349,7 @@
             btn.classList.remove('btn-outline-dark'); btn.classList.add('btn-dark');
 
             if (category === 'All') displayProducts(products);
-            else displayProducts(products.filter(p => p.category === category));
+            else displayProducts(products.filter(p => (p.category || '').trim() === category));
         }
 
         function displayProducts(list) {
@@ -348,9 +361,14 @@
             }
 
             list.forEach(p => {
-                let imgTag = `<div class="product-img-wrapper d-flex align-items-center justify-content-center text-secondary"><i class="fa-solid fa-utensils fs-3"></i></div>`;
+                const fallbackHtml = `<div class="w-100 h-100 d-flex align-items-center justify-content-center text-secondary"><i class="fa-solid fa-utensils fs-3"></i></div>`;
+                let imgTag = `<div class="product-img-wrapper">${fallbackHtml}</div>`;
                 if (p.image_url && p.image_url.trim() !== '') {
-                    imgTag = `<div class="product-img-wrapper"><img src="${p.image_url}" alt="${p.name}"></div>`;
+                    imgTag = `
+                        <div class="product-img-wrapper">
+                            <img src="${p.image_url}" alt="${p.name}" onerror="this.parentElement.innerHTML = \`${fallbackHtml.replace(/"/g, '"')}\`">
+                        </div>
+                    `;
                 }
                 grid.innerHTML += `
                     <div class="col-6 col-sm-4 col-md-3">
