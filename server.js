@@ -90,7 +90,7 @@ async function initDB() {
             );
         `);
 
-        // 🛠️ បន្ថែមស្វ័យប្រវត្តិ (ALTER TABLE) ករណីតារាងមានស្រាប់តែខ្វះ Column ថ្មី
+        // 🛠️ បន្ថែមស្វ័យប្រវត្តិ (ALTER TABLE) ករណីតារាងមានស្រាប់តែខ្វះ Column ថ្មី ឬខ្វះ Unique Constraint
         await pool.query(`
             ALTER TABLE products ADD COLUMN IF NOT EXISTS cost_price NUMERIC(10, 2) DEFAULT 0;
             ALTER TABLE products ADD COLUMN IF NOT EXISTS unit VARCHAR(50) DEFAULT 'ដប';
@@ -98,6 +98,29 @@ async function initDB() {
             ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'Customer_Pending';
             ALTER TABLE tables ADD COLUMN IF NOT EXISTS session_token VARCHAR(255);
             ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_kitchen BOOLEAN DEFAULT FALSE;
+        `);
+
+        // 🛠️ ធានាថា categories.name មាន UNIQUE constraint ទោះតារាងត្រូវបានបង្កើតពីមុនមកក៏ដោយ
+        await pool.query(`
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_constraint
+                    WHERE conrelid = 'categories'::regclass
+                      AND contype = 'u'
+                      AND array_length(conkey, 1) = 1
+                      AND (
+                          SELECT attname
+                          FROM pg_attribute
+                          WHERE attrelid = 'categories'::regclass
+                            AND attnum = conkey[1]
+                      ) = 'name'
+                ) THEN
+                    ALTER TABLE categories ADD CONSTRAINT categories_name_unique UNIQUE (name);
+                END IF;
+            END
+            $$;
         `);
 
         // 🟢 បញ្ចូល Category មូលដ្ឋានជាស្រេចប្រសិនបើមិនទាន់មាន
@@ -131,7 +154,7 @@ app.get('/api/categories', async (req, res) => {
         res.json({ success: true, data: result.rows });
     } catch (err) {
         console.error('Get Categories Error:', err);
-        res.status(500).json({ success: false, error: 'Database error' });
+        res.status(500).json({ success: false, error: 'Database error: ' + err.message });
     }
 });
 
@@ -145,7 +168,7 @@ app.post('/api/categories', async (req, res) => {
         const result = await pool.query(
             `INSERT INTO categories (name, is_kitchen) 
              VALUES ($1, $2) 
-             ON CONFLICT (name) DO UPDATE SET is_kitchen = $2 
+             ON CONFLICT (name) DO UPDATE SET is_kitchen = EXCLUDED.is_kitchen 
              RETURNING *`,
             [name.trim(), Boolean(is_kitchen)]
         );
@@ -163,7 +186,7 @@ app.delete('/api/categories/:id', async (req, res) => {
         res.json({ success: true, message: 'លុប Category បានជោគជ័យ' });
     } catch (err) {
         console.error('Delete Category Error:', err);
-        res.status(500).json({ success: false, error: 'Database error' });
+        res.status(500).json({ success: false, error: 'Database error: ' + err.message });
     }
 });
 
