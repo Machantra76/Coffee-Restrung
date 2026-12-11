@@ -46,6 +46,14 @@ async function initDB() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
+            -- 🟢 បន្ថែមតារាង categories សម្រាប់បង្កើត Category ថ្មី និងកំណត់ថាតើត្រូវបញ្ជូនទៅផ្ទះបាយឬអត់
+            CREATE TABLE IF NOT EXISTS categories (
+                id SERIAL PRIMARY KEY,
+                name VARCHAR(100) UNIQUE NOT NULL,
+                is_kitchen BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE TABLE IF NOT EXISTS orders (
                 id SERIAL PRIMARY KEY,
                 cashier_id INT REFERENCES users(id),
@@ -89,6 +97,18 @@ async function initDB() {
             ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_no VARCHAR(50);
             ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'Customer_Pending';
             ALTER TABLE tables ADD COLUMN IF NOT EXISTS session_token VARCHAR(255);
+            ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_kitchen BOOLEAN DEFAULT FALSE;
+        `);
+
+        // 🟢 បញ្ចូល Category មូលដ្ឋានជាស្រេចប្រសិនបើមិនទាន់មាន
+        await pool.query(`
+            INSERT INTO categories (name, is_kitchen) VALUES 
+            ('Food', TRUE),
+            ('Coffee', FALSE),
+            ('Tea', FALSE),
+            ('Beverage', FALSE),
+            ('General', FALSE)
+            ON CONFLICT (name) DO NOTHING;
         `);
 
         console.log('✅ Database tables initialized successfully!');
@@ -102,6 +122,50 @@ initDB();
 // User Routes
 const userRoutes = require('./routes/users');
 app.use('/api/users', userRoutes);
+
+// ================= CATEGORY APIs (ថ្មីសម្រាប់គ្រប់គ្រង Category & Kitchen) =================
+
+app.get('/api/categories', async (req, res) => {
+    try {
+        const result = await pool.query('SELECT * FROM categories ORDER BY id ASC');
+        res.json({ success: true, data: result.rows });
+    } catch (err) {
+        console.error('Get Categories Error:', err);
+        res.status(500).json({ success: false, error: 'Database error' });
+    }
+});
+
+app.post('/api/categories', async (req, res) => {
+    const { name, is_kitchen } = req.body;
+    if (!name || name.trim() === '') {
+        return res.status(400).json({ success: false, error: 'សូមបញ្ចូលឈ្មោះ Category!' });
+    }
+
+    try {
+        const result = await pool.query(
+            `INSERT INTO categories (name, is_kitchen) 
+             VALUES ($1, $2) 
+             ON CONFLICT (name) DO UPDATE SET is_kitchen = $2 
+             RETURNING *`,
+            [name.trim(), Boolean(is_kitchen)]
+        );
+        res.status(201).json({ success: true, data: result.rows[0] });
+    } catch (err) {
+        console.error('Save Category Error:', err);
+        res.status(500).json({ success: false, error: 'Database error: ' + err.message });
+    }
+});
+
+app.delete('/api/categories/:id', async (req, res) => {
+    const { id } = req.params;
+    try {
+        await pool.query('DELETE FROM categories WHERE id = $1', [id]);
+        res.json({ success: true, message: 'លុប Category បានជោគជ័យ' });
+    } catch (err) {
+        console.error('Delete Category Error:', err);
+        res.status(500).json({ success: false, error: 'Database error' });
+    }
+});
 
 // ================= PRODUCT APIs =================
 
@@ -425,6 +489,7 @@ app.post('/api/orders/transfer-table', async (req, res) => {
         res.status(500).json({ success: false, error: 'មិនអាចប្តូរតុបានទេ' });
     }
 });
+
 // 3. API សម្រាប់បង្កើត Order ថ្មីជានិច្ច
 app.post('/api/orders', async (req, res) => {
     const { cashier_id, table_no, total_amount, payment_method, items } = req.body;
@@ -673,7 +738,7 @@ app.put('/api/orders/:id/items', async (req, res) => {
     }
 });
 
-// 🍳 API សម្រាប់ផ្ទះបាយ
+// 🍳 API សម្រាប់ផ្ទះបាយ (គាំទ្រទាំង Category ថ្មីដែលធីកជា Kitchen និង Category ចាស់ៗ)
 app.get('/api/orders/kitchen', async (req, res) => {
     try {
         const orderQuery = `
@@ -685,8 +750,10 @@ app.get('/api/orders/kitchen', async (req, res) => {
               AND EXISTS (
                   SELECT 1 FROM order_items oi
                   JOIN products p ON oi.product_id = p.id
+                  LEFT JOIN categories c ON LOWER(TRIM(p.category)) = LOWER(TRIM(c.name))
                   WHERE oi.order_id = o.id 
                     AND (
+                        c.is_kitchen = TRUE OR
                         LOWER(p.category) = 'food' OR
                         p.category LIKE '%គ្រឿងសមុទ្រ%' OR
                         p.category LIKE '%បាយឆា%' OR
@@ -712,8 +779,10 @@ app.get('/api/orders/kitchen', async (req, res) => {
                     oi.id as item_id
                 FROM order_items oi
                 JOIN products p ON oi.product_id = p.id
+                LEFT JOIN categories c ON LOWER(TRIM(p.category)) = LOWER(TRIM(c.name))
                 WHERE oi.order_id = $1 
                   AND (
+                      c.is_kitchen = TRUE OR
                       LOWER(p.category) = 'food' OR
                       p.category LIKE '%គ្រឿងសមុទ្រ%' OR
                       p.category LIKE '%បាយឆា%' OR
