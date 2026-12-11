@@ -170,9 +170,14 @@
                         <h4 class="fw-bold text-dark fs-5 fs-md-4 mb-0"><i class="fa-solid fa-boxes-stacked me-2"></i> មុខទំនិញ / Menu Items</h4>
                         <p class="text-muted small mb-0">ចុចលើទំនិញដើម្បីបន្ថែមចូលកន្រ្តក | Click item to add to cart</p>
                     </div>
-                    <div class="bg-white px-3 py-1 rounded-3 shadow-sm border small">
-                        <span class="fw-bold text-secondary">អត្រាប្តូរប្រាក់ / Rate:</span> 
-                        <span class="text-primary fw-bold">1$ = <input type="number" id="exchangeRate" value="4100" class="form-control form-control-sm d-inline-block text-center fw-bold text-primary p-0 border-0 bg-transparent" style="width: 60px;" onchange="renderCart()"> Riel</span>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <button class="btn btn-outline-primary btn-sm fw-bold shadow-sm" onclick="loadProducts()" title="ផ្ទុកមុខទំនិញ និង Category ថ្មី">
+                            <i class="fa-solid fa-rotate me-1"></i> Refresh
+                        </button>
+                        <div class="bg-white px-3 py-1 rounded-3 shadow-sm border small">
+                            <span class="fw-bold text-secondary">អត្រាប្តូរប្រាក់ / Rate:</span> 
+                            <span class="text-primary fw-bold">1$ = <input type="number" id="exchangeRate" value="4100" class="form-control form-control-sm d-inline-block text-center fw-bold text-primary p-0 border-0 bg-transparent" style="width: 60px;" onchange="renderCart()"> Riel</span>
+                        </div>
                     </div>
                 </div>
 
@@ -992,7 +997,11 @@
                 if (result.success) {
                     products = result.data;
                     generateCategoryButtons(products);
-                    displayProducts(products);
+                    if (currentCategory === 'All') {
+                        displayProducts(products);
+                    } else {
+                        displayProducts(products.filter(p => (p.category || '').trim() === currentCategory));
+                    }
                 }
             } catch (err) {}
         }
@@ -1006,6 +1015,10 @@
                     categories.add(p.category.trim());
                 }
             });
+
+            if (currentCategory !== 'All' && !categories.has(currentCategory)) {
+                currentCategory = 'All';
+            }
 
             container.innerHTML = `
                 <button class="btn ${currentCategory === 'All' ? 'btn-dark' : 'btn-outline-dark'} category-btn shadow-sm" onclick="filterCategory('All', this)">ទាំងអស់ / All</button>
@@ -1031,11 +1044,12 @@
             if (category === 'All') {
                 displayProducts(products);
             } else {
-                const filtered = products.filter(p => p.category === category);
+                const filtered = products.filter(p => (p.category || '').trim() === category);
                 displayProducts(filtered);
             }
         }
 
+        // 🟢 បង្ហាញរូបភាពឱ្យដូចគ្នាទាំងក្នុង Sale និង Customer-Order (រួមទាំង Fallback ពេលគ្មានរូប ឬរូប Error)
         function displayProducts(list) {
             const grid = document.getElementById('productsGrid');
             grid.innerHTML = '';
@@ -1045,16 +1059,15 @@
                 return;
             }
 
+            const fallbackHtml = `<div class="w-100 h-100 d-flex align-items-center justify-content-center text-secondary"><i class="fa-solid fa-utensils fs-3"></i></div>`;
+
             list.forEach(p => {
-                let imgTag = `
-                    <div class="product-img-wrapper d-flex align-items-center justify-content-center text-secondary">
-                        <i class="fa-solid fa-image fs-3"></i>
-                    </div>`;
+                let imgTag = `<div class="product-img-wrapper">${fallbackHtml}</div>`;
                 
                 if (p.image_url && p.image_url.trim() !== '') {
                     imgTag = `
                         <div class="product-img-wrapper">
-                            <img src="${p.image_url}" alt="${p.name}" onerror="this.src='https://via.placeholder.com/150?text=No+Img'">
+                            <img src="${p.image_url}" alt="${p.name}" onerror="this.parentElement.innerHTML = \`${fallbackHtml.replace(/"/g, '"')}\`">
                         </div>
                     `;
                 }
