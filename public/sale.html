@@ -479,6 +479,14 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- 🟢 QR ពិតប្រាកដសម្រាប់ទូទាត់លើ Invoice -->
+                    <div id="invoiceQrBox" class="text-center mt-3 pt-2 border-top">
+                        <div class="small fw-bold text-dark mb-1">ស្កែនទូទាត់ប្រាក់ / Scan to Pay (KHQR)</div>
+                        <img id="invoiceQrImage" src="/images/khqr.png" alt="Payment QR" style="width: 125px; height: 125px; object-fit: contain;" class="border rounded p-1 bg-white" onerror="this.style.display='none'">
+                        <div id="invoiceQrCaption" class="text-muted mt-1" style="font-size: 0.75rem;"></div>
+                    </div>
+
                     <div class="text-center mt-4 text-muted small">
                         <p class="mb-1">🙏 សូមអរគុណ និងជម្រាបលា!</p>
                         <p style="font-size: 0.75rem;">Thank you! Please come again.</p>
@@ -529,6 +537,7 @@
         let soundInterval = null;
         let lastKitchenStatusMap = {};
         let acceptedOrderId = null;
+        let paidQrOrderIds = new Set();
 
         let sweetnessModalObj = null;
         let selectedProductForSweetness = null;
@@ -557,6 +566,7 @@
             checkUrlForOrderCheckout();
             setInterval(checkCustomerPendingOrders, 3000);
             setInterval(checkKitchenOrderStatusUpdates, 3000);
+            setInterval(checkQrPaymentStatus, 3000);
 
             const transferModalEl = document.getElementById('transferTableModal');
             transferModalEl.addEventListener('show.bs.modal', () => {
@@ -572,6 +582,57 @@
                 });
             });
         });
+
+        function updateInvoiceQrDisplay() {
+            const qrImgEl = document.getElementById('invoiceQrImage');
+            const qrCaptionEl = document.getElementById('invoiceQrCaption');
+            if (qrImgEl && qrCaptionEl) {
+                const rate = parseFloat(document.getElementById('exchangeRate').value) || 4100;
+                const rielAmt = Math.round(finalCalculatedTotal * rate).toLocaleString();
+                qrCaptionEl.innerText = `សរុប: $${finalCalculatedTotal.toFixed(2)} (${rielAmt} រៀល)`;
+            }
+        }
+
+        async function checkQrPaymentStatus() {
+            const tableInputEl = document.getElementById('tableInput');
+            if (!tableInputEl) return;
+
+            const currentTable = tableInputEl.value.trim();
+            if (!currentTable) return;
+
+            try {
+                const res = await fetch(`/api/orders/qr-payment-status?table_no=${encodeURIComponent(currentTable)}`);
+                if (!res.ok) return;
+
+                const result = await res.json();
+
+                if (result.success && result.paid) {
+                    const uniqueKey = `${currentTable}_${result.order_id || result.ref_id || 'qr'}`;
+                    if (paidQrOrderIds.has(uniqueKey)) return;
+                    paidQrOrderIds.add(uniqueKey);
+
+                    playBellSound();
+                    showSalesAlert(`💳 ភ្ញៀវតុ "${currentTable}" បានទូទាត់ប្រាក់តាម QR រួចរាល់! កំពុងចេញវិក្កយបត្រ...`);
+
+                    document.getElementById('paymentMethod').value = 'KHQR';
+
+                    if (cart.length === 0) {
+                        await loadUnpaidOrdersForTable();
+                    }
+
+                    const totalToPay = Number(result.amount || finalCalculatedTotal || 0);
+                    if (totalToPay > 0) {
+                        finalCalculatedTotal = totalToPay;
+                        document.getElementById('amountReceived').value = totalToPay.toFixed(2);
+                        calculateChange();
+                    }
+
+                    await checkout();
+                }
+            } catch (err) {
+                console.error('Error checking QR payment status:', err);
+            }
+        }
 
         async function checkAllTablesOccupiedStatus() {
             try {
@@ -1253,6 +1314,8 @@
             document.getElementById('recChange').innerText = `$0.00`;
             document.getElementById('recChangeRiel').innerText = `(0 រៀល)`;
 
+            updateInvoiceQrDisplay();
+
             receiptModalObj.show();
 
             setTimeout(() => {
@@ -1268,7 +1331,7 @@
 
             let receivedUSD = parseFloat(document.getElementById('amountReceived').value) || 0;
             if (receivedUSD < finalCalculatedTotal) {
-                alert('ទឹកប្រាក់ទទួលបានមិនទាន់គ្រប់គ្រងតាមតម្លៃសរុបទេ! / Amount received is less than total!');
+                alert('ទឹកប្រាក់ទទួលបានមិនទាន់គ្រប់គ្រាន់តាមតម្លៃសរុបទេ! / Amount received is less than total!');
                 return;
             }
 
@@ -1382,6 +1445,8 @@
             
             document.getElementById('recChange').innerText = `$${changeUSD.toFixed(2)}`;
             document.getElementById('recChangeRiel').innerText = `(${changeRiel.toLocaleString()} រៀល)`;
+
+            updateInvoiceQrDisplay();
 
             receiptModalObj.show();
 
