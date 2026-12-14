@@ -593,46 +593,7 @@
             }
         }
 
-        async function checkQrPaymentStatus() {
-            const tableInputEl = document.getElementById('tableInput');
-            if (!tableInputEl) return;
-
-            const currentTable = tableInputEl.value.trim();
-            if (!currentTable) return;
-
-            try {
-                const res = await fetch(`/api/orders/qr-payment-status?table_no=${encodeURIComponent(currentTable)}`);
-                if (!res.ok) return;
-
-                const result = await res.json();
-
-                if (result.success && result.paid) {
-                    const uniqueKey = `${currentTable}_${result.order_id || result.ref_id || 'qr'}`;
-                    if (paidQrOrderIds.has(uniqueKey)) return;
-                    paidQrOrderIds.add(uniqueKey);
-
-                    playBellSound();
-                    showSalesAlert(`💳 ភ្ញៀវតុ "${currentTable}" បានទូទាត់ប្រាក់តាម QR រួចរាល់! កំពុងចេញវិក្កយបត្រ...`);
-
-                    document.getElementById('paymentMethod').value = 'KHQR';
-
-                    if (cart.length === 0) {
-                        await loadUnpaidOrdersForTable();
-                    }
-
-                    const totalToPay = Number(result.amount || finalCalculatedTotal || 0);
-                    if (totalToPay > 0) {
-                        finalCalculatedTotal = totalToPay;
-                        document.getElementById('amountReceived').value = totalToPay.toFixed(2);
-                        calculateChange();
-                    }
-
-                    await checkout();
-                }
-            } catch (err) {
-                console.error('Error checking QR payment status:', err);
-            }
-        }
+      
 
         async function checkAllTablesOccupiedStatus() {
             try {
