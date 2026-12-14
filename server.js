@@ -61,7 +61,6 @@ async function initDB() {
                 total_amount NUMERIC(10, 2) NOT NULL,
                 payment_method VARCHAR(50),
                 status VARCHAR(50) DEFAULT 'Customer_Pending',
-                qr_paid BOOLEAN DEFAULT FALSE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -96,7 +95,6 @@ async function initDB() {
             ALTER TABLE products ADD COLUMN IF NOT EXISTS cost_price NUMERIC(10, 2) DEFAULT 0;
             ALTER TABLE products ADD COLUMN IF NOT EXISTS unit VARCHAR(50) DEFAULT 'ដប';
             ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_no VARCHAR(50);
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS qr_paid BOOLEAN DEFAULT FALSE;
             ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'Customer_Pending';
             ALTER TABLE tables ADD COLUMN IF NOT EXISTS session_token VARCHAR(255);
             ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_kitchen BOOLEAN DEFAULT FALSE;
@@ -189,62 +187,6 @@ app.delete('/api/categories/:id', async (req, res) => {
     } catch (err) {
         console.error('Delete Category Error:', err);
         res.status(500).json({ success: false, error: 'Database error: ' + err.message });
-    }
-});
-// 🟢 ABA PayWay Callback / Webhook Endpoint
-app.post('/api/webhooks/aba-payway', async (req, res) => {
-    try {
-        const payload = req.body || {};
-        const status = String(payload.status ?? '');
-
-        // តាមឯកសារ ABA PayWay ស្ថានភាពជោគជ័យជាទូទៅគឺ '0' ឬ '00'
-        const isPaid = status === '0' || status === '00';
-        if (!isPaid) {
-            return res.status(200).json({ success: true, ignored: true, status });
-        }
-
-        // ឧទាហរណ៍៖ ប្រសិនបើផ្ញើ return_params ជា JSON string ដូចជា '{"table_no":"តុទី ១ (Table 1)","order_id":12}'
-        let tableNo = payload.table_no || null;
-        let orderId = payload.order_id || null;
-
-        if (payload.return_params) {
-            try {
-                const parsed = typeof payload.return_params === 'string'
-                    ? JSON.parse(payload.return_params)
-                    : payload.return_params;
-                tableNo = tableNo || parsed.table_no || null;
-                orderId = orderId || parsed.order_id || null;
-            } catch (_) {
-                // បើ return_params ជា plain text ជា table_no
-                if (!tableNo) tableNo = String(payload.return_params);
-            }
-        }
-
-        if (!orderId && !tableNo) {
-            return res.status(400).json({ success: false, error: 'Missing order_id or table_no in callback' });
-        }
-
-        let updatedRes;
-        if (orderId) {
-            updatedRes = await pool.query(
-                `UPDATE orders SET qr_paid = TRUE WHERE id = $1 AND status != 'Paid' RETURNING *`,
-                [orderId]
-            );
-        } else {
-            updatedRes = await pool.query(
-                `UPDATE orders SET qr_paid = TRUE WHERE table_no = $1 AND status != 'Paid' RETURNING *`,
-                [tableNo]
-            );
-        }
-
-        return res.status(200).json({
-            success: true,
-            updatedCount: updatedRes.rowCount,
-            tran_id: payload.tran_id || null
-        });
-    } catch (err) {
-        console.error('ABA PayWay Webhook Error:', err);
-        return res.status(500).json({ success: false, error: 'Webhook processing error' });
     }
 });
 
@@ -498,73 +440,6 @@ app.get('/api/orders/:id/items', async (req, res) => {
 
 // ================= ORDER & QR ORDERING APIs =================
 
-// 🟢 0A. API សម្រាប់ឱ្យ sale.html ពិនិត្យស្ថានភាពបង់ប្រាក់តាម QR តាមតុ
-app.get('/api/orders/qr-payment-status', async (req, res) => {
-    const { table_no } = req.query;
-    if (!table_no) {
-        return res.status(400).json({ success: false, error: 'Table number is required' });
-    }
-
-    try {
-        const result = await pool.query(
-            `SELECT id, total_amount, qr_paid, status 
-             FROM orders 
-             WHERE table_no = $1 AND qr_paid = TRUE AND status != 'Paid'
-             ORDER BY id ASC`,
-            [table_no]
-        );
-
-        if (result.rows.length > 0) {
-            const totalAmount = result.rows.reduce((sum, row) => sum + Number(row.total_amount || 0), 0);
-            const orderIds = result.rows.map(row => row.id);
-            return res.json({
-                success: true,
-                paid: true,
-                order_id: orderIds.join(','),
-                order_ids: orderIds,
-                amount: totalAmount
-            });
-        }
-
-        res.json({ success: true, paid: false });
-    } catch (err) {
-        console.error('Check QR Payment Status Error:', err);
-        res.status(500).json({ success: false, error: 'Database error' });
-    }
-});
-
-// 🟢 0B. API សម្រាប់សម្គាល់ថាភ្ញៀវបានបង់ប្រាក់តាម QR (ហៅពី Webhook / Payment Callback / ទំព័រភ្ញៀវ)
-app.post('/api/orders/mark-qr-paid', async (req, res) => {
-    const { table_no, order_id } = req.body;
-    if (!table_no && !order_id) {
-        return res.status(400).json({ success: false, error: 'table_no or order_id is required' });
-    }
-
-    try {
-        let result;
-        if (order_id) {
-            result = await pool.query(
-                `UPDATE orders SET qr_paid = TRUE WHERE id = $1 AND status != 'Paid' RETURNING *`,
-                [order_id]
-            );
-        } else {
-            result = await pool.query(
-                `UPDATE orders SET qr_paid = TRUE WHERE table_no = $1 AND status != 'Paid' RETURNING *`,
-                [table_no]
-            );
-        }
-
-        res.json({
-            success: true,
-            updatedCount: result.rowCount,
-            data: result.rows
-        });
-    } catch (err) {
-        console.error('Mark QR Paid Error:', err);
-        res.status(500).json({ success: false, error: 'Database error' });
-    }
-});
-
 // 🟢 1. API សម្រាប់ផ្ទៀងផ្ទាត់ Table Session Token (ការពារ QR Code ថតទុកស្កែនពីក្រៅហាង)
 app.get('/api/verify-table', async (req, res) => {
     try {
@@ -650,8 +525,8 @@ app.post('/api/orders', async (req, res) => {
         const initialStatus = table_no ? 'Customer_Pending' : 'Pending';
 
         const orderQuery = `
-            INSERT INTO orders (cashier_id, table_no, total_amount, payment_method, status, qr_paid, created_at) 
-            VALUES ($1, $2, $3, $4, $5, FALSE, CURRENT_TIMESTAMP) 
+            INSERT INTO orders (cashier_id, table_no, total_amount, payment_method, status, created_at) 
+            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP) 
             RETURNING id, total_amount, created_at, status
         `;
         const orderResult = await client.query(orderQuery, [
@@ -749,7 +624,7 @@ app.post('/api/orders/pay-by-table', async (req, res) => {
         // អាប់ដេត Order ទាំងអស់របស់តុនេះឱ្យទៅជា 'Paid'
         const updateQuery = `
             UPDATE orders 
-            SET payment_method = $1, status = 'Paid', qr_paid = CASE WHEN $1 = 'KHQR' THEN TRUE ELSE qr_paid END, cashier_id = COALESCE($2, cashier_id)
+            SET payment_method = $1, status = 'Paid', cashier_id = COALESCE($2, cashier_id)
             WHERE table_no = $3 AND status != 'Paid'
             RETURNING id
         `;
@@ -777,7 +652,7 @@ app.post('/api/orders/pay-by-table', async (req, res) => {
 app.get('/api/orders/customer-pending', async (req, res) => {
     try {
         const orderQuery = `
-            SELECT o.id, o.table_no, o.total_amount, o.payment_method, o.status, o.qr_paid, o.created_at
+            SELECT o.id, o.table_no, o.total_amount, o.payment_method, o.status, o.created_at
             FROM orders o
             WHERE o.status = 'Customer_Pending'
             ORDER BY o.id ASC
