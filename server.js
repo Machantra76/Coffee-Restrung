@@ -191,6 +191,62 @@ app.delete('/api/categories/:id', async (req, res) => {
         res.status(500).json({ success: false, error: 'Database error: ' + err.message });
     }
 });
+// 🟢 ABA PayWay Callback / Webhook Endpoint
+app.post('/api/webhooks/aba-payway', async (req, res) => {
+    try {
+        const payload = req.body || {};
+        const status = String(payload.status ?? '');
+
+        // តាមឯកសារ ABA PayWay ស្ថានភាពជោគជ័យជាទូទៅគឺ '0' ឬ '00'
+        const isPaid = status === '0' || status === '00';
+        if (!isPaid) {
+            return res.status(200).json({ success: true, ignored: true, status });
+        }
+
+        // ឧទាហរណ៍៖ ប្រសិនបើផ្ញើ return_params ជា JSON string ដូចជា '{"table_no":"តុទី ១ (Table 1)","order_id":12}'
+        let tableNo = payload.table_no || null;
+        let orderId = payload.order_id || null;
+
+        if (payload.return_params) {
+            try {
+                const parsed = typeof payload.return_params === 'string'
+                    ? JSON.parse(payload.return_params)
+                    : payload.return_params;
+                tableNo = tableNo || parsed.table_no || null;
+                orderId = orderId || parsed.order_id || null;
+            } catch (_) {
+                // បើ return_params ជា plain text ជា table_no
+                if (!tableNo) tableNo = String(payload.return_params);
+            }
+        }
+
+        if (!orderId && !tableNo) {
+            return res.status(400).json({ success: false, error: 'Missing order_id or table_no in callback' });
+        }
+
+        let updatedRes;
+        if (orderId) {
+            updatedRes = await pool.query(
+                `UPDATE orders SET qr_paid = TRUE WHERE id = $1 AND status != 'Paid' RETURNING *`,
+                [orderId]
+            );
+        } else {
+            updatedRes = await pool.query(
+                `UPDATE orders SET qr_paid = TRUE WHERE table_no = $1 AND status != 'Paid' RETURNING *`,
+                [tableNo]
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            updatedCount: updatedRes.rowCount,
+            tran_id: payload.tran_id || null
+        });
+    } catch (err) {
+        console.error('ABA PayWay Webhook Error:', err);
+        return res.status(500).json({ success: false, error: 'Webhook processing error' });
+    }
+});
 
 // ================= PRODUCT APIs =================
 
